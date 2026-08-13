@@ -134,11 +134,24 @@ function spiceWithSecondaryDominants(chordList, amountPct) {
 
 function generateSongArrangement(tonicPc, modeId, formKey, genre, spicePct) {
   var form = songFormPresets[formKey] || songFormPresets.pop;
-  return form.map(function (sec, idx) {
+  var sections = form.map(function (sec, idx) {
     var chords = sec.deg.map(function (deg) { return buildDiatonicChord(tonicPc, modeId, deg, genre, 4); });
     spiceWithSecondaryDominants(chords, spicePct);
     return { id: "gen" + Date.now() + "_" + idx, type: sec.type, customLabel: null, chords: chords, repeats: 1 };
   });
+  for (var i = 1; i < sections.length; i++) {
+    var prev = sections[i - 1];
+    var cur = sections[i];
+    if (prev.chords.length && cur.chords.length) {
+      var last = prev.chords[prev.chords.length - 1];
+      var first = cur.chords[0];
+      if (first.rootPc === last.rootPc && first.qualityId === last.qualityId) {
+        first.bassPc = last.bassPc;
+        if (last.register) first.register = last.register;
+      }
+    }
+  }
+  return sections;
 }
 
 function reharmonizeChordList(chordList, complexityVal, genre) {
@@ -669,9 +682,10 @@ function playSectionLoop(sectionId) {
   var secondsPerBeat = 60 / (J.bpm || 100);
   var totalBeats = sec.chords.reduce(function (sum, c) { return sum + (c.beats || 4); }, 0);
   var durationMs = Math.max(200, totalBeats * secondsPerBeat * 1000);
+  var voicingPrefix = buildSongPrefixBeforeSection(sectionId);
   function scheduleNext() {
     if (activeLoopSectionId !== sectionId) return;
-    G(sec.chords, J.bpm);
+    G(sec.chords, J.bpm, voicingPrefix);
     activeLoopTimer = setTimeout(scheduleNext, durationMs);
   }
   scheduleNext();
@@ -1429,5 +1443,113 @@ initI18nObserver();
 ce();
 de();
 applyLanguage();
+
+function nearestMidiForPc(pc, refMidi) {
+  return pc + 12 * Math.round((refMidi - pc) / 12);
+}
+
+v = function (rootPc, intervals, prevVoicing, bassPc) {
+  if (bassPc == null) bassPc = rootPc;
+  var bassIv = ((bassPc - rootPc) % 12 + 12) % 12;
+  var upperIvs = intervals.filter(function (iv, idx, arr) {
+    return iv > 0 && iv < 12 && arr.indexOf(iv) === idx && iv !== bassIv;
+  }).sort(function (a, b) { return a - b; });
+  var extIvs = intervals.filter(function (iv) { return iv >= 12; });
+  var targetPcs = [bassPc];
+  upperIvs.forEach(function (iv) { targetPcs.push((rootPc + iv) % 12); });
+  var used = {};
+  var out = [];
+
+  function takeClosest(pc, fallback) {
+    if (!prevVoicing || !prevVoicing.length) return nearestMidiForPc(pc, fallback);
+    var best = null, bestDist = 1e9, bestIdx = -1;
+    for (var i = 0; i < prevVoicing.length; i++) {
+      if (used[i]) continue;
+      var prev = prevVoicing[i];
+      var cand = nearestMidiForPc(pc, prev);
+      var dist = Math.abs(cand - prev);
+      if (dist < bestDist) { bestDist = dist; best = cand; bestIdx = i; }
+    }
+    if (bestIdx >= 0) used[bestIdx] = true;
+    return best != null ? best : nearestMidiForPc(pc, fallback);
+  }
+
+  var bassRef = 48;
+  if (prevVoicing && prevVoicing.length) {
+    bassRef = prevVoicing[0];
+    for (var bi = 0; bi < prevVoicing.length; bi++) {
+      if (((prevVoicing[bi] % 12) + 12) % 12 === bassPc) { bassRef = prevVoicing[bi]; break; }
+    }
+  }
+  out.push(takeClosest(bassPc, bassRef));
+
+  for (var ti = 1; ti < targetPcs.length; ti++) {
+    out.push(takeClosest(targetPcs[ti], 64));
+  }
+
+  extIvs.forEach(function (iv) {
+    var pc = (rootPc + iv) % 12;
+    var note = takeClosest(pc, out[out.length - 1] + 4);
+    while (note <= out[out.length - 1]) note += 12;
+    out.push(note);
+  });
+
+  var upper = out.slice(1).sort(function (a, b) { return a - b; });
+  for (var ui = 0; ui < upper.length; ui++) {
+    if (ui > 0 && upper[ui] <= upper[ui - 1]) upper[ui] = upper[ui - 1] + 1;
+    while (upper[ui] <= out[0]) upper[ui] += 12;
+  }
+  return [out[0]].concat(upper).map(function (n) { return Math.min(96, Math.max(28, n)); });
+};
+
+function buildSongPrefixBeforeSection(sectionId) {
+  var prefix = [];
+  for (var si = 0; si < J.song.sections.length; si++) {
+    var sec = J.song.sections[si];
+    if (sec.id === sectionId) break;
+    for (var rep = 0; rep < sec.repeats; rep++) {
+      sec.chords.forEach(function (c) { prefix.push(c); });
+    }
+  }
+  return prefix;
+}
+
+function playChordsVoiced(chordList, bpm, voicingPrefix) {
+  if (!chordList.length) return;
+  var ctx = P();
+  var spb = 60 / (bpm || 100);
+  var src = voicingPrefix && voicingPrefix.length ? voicingPrefix.concat(chordList) : chordList;
+  var voiced = I(src, J.upperStructure, J.voicingStyle);
+  if (voicingPrefix && voicingPrefix.length) voiced = voiced.slice(voicingPrefix.length);
+  var t = 0;
+  voiced.forEach(function (voices, idx) {
+    var beats = chordList[idx] && chordList[idx].beats || 4;
+    D(beats, J.genre).forEach(function (ev) {
+      var sub = F(voices, ev.voices);
+      if (sub.length) j(sub, ctx.currentTime + t + ev.beatOffset * spb + 0.02, ev.velMul);
+    });
+    t += beats * spb;
+  });
+}
+
+(function patchPlaybackVoiceLeading() {
+  var g0 = GBeforeMetronome;
+  GBeforeMetronome = function (chordList, bpm, voicingPrefix) {
+    if (voicingPrefix && voicingPrefix.length) playChordsVoiced(chordList, bpm, voicingPrefix);
+    else g0(chordList, bpm);
+  };
+  var g1 = GBeforeBassline;
+  GBeforeBassline = function (chordList, bpm, voicingPrefix) {
+    g1(chordList, bpm, voicingPrefix);
+  };
+  var g2 = GBeforeMelody;
+  GBeforeMelody = function (chordList, bpm, voicingPrefix) {
+    g2(chordList, bpm, voicingPrefix);
+  };
+  var g3 = G;
+  G = function (chordList, bpm, voicingPrefix) {
+    g3(chordList, bpm, voicingPrefix);
+  };
+})();
 
 }();
