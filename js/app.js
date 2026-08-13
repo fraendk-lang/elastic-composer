@@ -425,7 +425,8 @@ j = function (notes, startTime, velMul) {
   var avg = notes.reduce(function (a, b) { return a + b; }, 0) / notes.length;
   var filt = ctx.createBiquadFilter();
   filt.type = "lowpass";
-  filt.frequency.value = (800 + avg / 128 * 8000) * (0.5 + 0.8 * J.warmth);
+  var avgForTone = Math.max(avg, 58);
+  filt.frequency.value = (800 + avgForTone / 128 * 8000) * (0.5 + 0.8 * J.warmth);
   filt.Q.value = J.soundPreset === "harpsichord" ? 0.9 : 0.3;
   noteGain.connect(comp);
   comp.connect(filt);
@@ -1448,6 +1449,44 @@ function nearestMidiForPc(pc, refMidi) {
   return pc + 12 * Math.round((refMidi - pc) / 12);
 }
 
+function octaveOptions(pc, refMidi) {
+  var base = nearestMidiForPc(pc, refMidi);
+  var opts = [base - 12, base, base + 12];
+  var seen = {};
+  return opts.filter(function (n) {
+    if (n < 28 || n > 96 || seen[n]) return false;
+    seen[n] = true;
+    return true;
+  });
+}
+
+function normalizeVoicingRegister(notes, prevVoicing) {
+  if (!notes.length) return notes;
+  var avg = notes.reduce(function (a, b) { return a + b; }, 0) / notes.length;
+  var prevAvg = prevVoicing && prevVoicing.length
+    ? prevVoicing.reduce(function (a, b) { return a + b; }, 0) / prevVoicing.length
+    : 62;
+  var target = Math.max(56, Math.min(74, prevAvg));
+
+  while (avg < target - 4 && notes.every(function (n) { return n <= 84; })) {
+    notes = notes.map(function (n) { return n + 12; });
+    avg += 12;
+  }
+  while (avg > target + 8 && notes.every(function (n) { return n >= 40; })) {
+    notes = notes.map(function (n) { return n - 12; });
+    avg -= 12;
+  }
+  while (notes[0] < 40 && notes.every(function (n) { return n <= 84; })) {
+    notes = notes.map(function (n) { return n + 12; });
+    avg += 12;
+  }
+  while (avg < 54 && notes.every(function (n) { return n <= 84; })) {
+    notes = notes.map(function (n) { return n + 12; });
+    avg += 12;
+  }
+  return notes;
+}
+
 v = function (rootPc, intervals, prevVoicing, bassPc) {
   if (bassPc == null) bassPc = rootPc;
   var bassIv = ((bassPc - rootPc) % 12 + 12) % 12;
@@ -1460,36 +1499,48 @@ v = function (rootPc, intervals, prevVoicing, bassPc) {
   var used = {};
   var out = [];
 
-  function takeClosest(pc, fallback) {
-    if (!prevVoicing || !prevVoicing.length) return nearestMidiForPc(pc, fallback);
-    var best = null, bestDist = 1e9, bestIdx = -1;
+  function takeClosest(pc, fallback, minMidi) {
+    minMidi = minMidi || 0;
+    if (!prevVoicing || !prevVoicing.length) {
+      var solo = nearestMidiForPc(pc, fallback);
+      while (solo < minMidi && solo <= 84) solo += 12;
+      return solo;
+    }
+    var best = null, bestScore = 1e9, bestIdx = -1;
     for (var i = 0; i < prevVoicing.length; i++) {
       if (used[i]) continue;
       var prev = prevVoicing[i];
-      var cand = nearestMidiForPc(pc, prev);
-      var dist = Math.abs(cand - prev);
-      if (dist < bestDist) { bestDist = dist; best = cand; bestIdx = i; }
+      octaveOptions(pc, prev).forEach(function (cand) {
+        var motion = Math.abs(cand - prev);
+        var lowPenalty = cand < minMidi ? (minMidi - cand) * 1.4 : 0;
+        var centerPenalty = cand < 58 ? (58 - cand) * 0.35 : (cand > 80 ? (cand - 80) * 0.25 : 0);
+        var score = motion + lowPenalty + centerPenalty;
+        if (score < bestScore) { bestScore = score; best = cand; bestIdx = i; }
+      });
     }
     if (bestIdx >= 0) used[bestIdx] = true;
-    return best != null ? best : nearestMidiForPc(pc, fallback);
+    if (best != null) return best;
+    var fb = nearestMidiForPc(pc, fallback);
+    while (fb < minMidi && fb <= 84) fb += 12;
+    return fb;
   }
 
-  var bassRef = 48;
+  var bassRef = 52;
   if (prevVoicing && prevVoicing.length) {
     bassRef = prevVoicing[0];
     for (var bi = 0; bi < prevVoicing.length; bi++) {
       if (((prevVoicing[bi] % 12) + 12) % 12 === bassPc) { bassRef = prevVoicing[bi]; break; }
     }
   }
-  out.push(takeClosest(bassPc, bassRef));
+  out.push(takeClosest(bassPc, bassRef, 40));
 
   for (var ti = 1; ti < targetPcs.length; ti++) {
-    out.push(takeClosest(targetPcs[ti], 64));
+    out.push(takeClosest(targetPcs[ti], 64, 55));
   }
 
   extIvs.forEach(function (iv) {
     var pc = (rootPc + iv) % 12;
-    var note = takeClosest(pc, out[out.length - 1] + 4);
+    var note = takeClosest(pc, out[out.length - 1] + 4, 60);
     while (note <= out[out.length - 1]) note += 12;
     out.push(note);
   });
@@ -1499,7 +1550,8 @@ v = function (rootPc, intervals, prevVoicing, bassPc) {
     if (ui > 0 && upper[ui] <= upper[ui - 1]) upper[ui] = upper[ui - 1] + 1;
     while (upper[ui] <= out[0]) upper[ui] += 12;
   }
-  return [out[0]].concat(upper).map(function (n) { return Math.min(96, Math.max(28, n)); });
+  out = normalizeVoicingRegister([out[0]].concat(upper), prevVoicing);
+  return out.map(function (n) { return Math.min(96, Math.max(28, n)); });
 };
 
 function buildSongPrefixBeforeSection(sectionId) {
