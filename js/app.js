@@ -1449,17 +1449,6 @@ function nearestMidiForPc(pc, refMidi) {
   return pc + 12 * Math.round((refMidi - pc) / 12);
 }
 
-function octaveOptions(pc, refMidi) {
-  var base = nearestMidiForPc(pc, refMidi);
-  var opts = [base - 12, base, base + 12];
-  var seen = {};
-  return opts.filter(function (n) {
-    if (n < 28 || n > 96 || seen[n]) return false;
-    seen[n] = true;
-    return true;
-  });
-}
-
 function normalizeVoicingRegister(notes, prevVoicing) {
   if (!notes.length) return notes;
   var avg = notes.reduce(function (a, b) { return a + b; }, 0) / notes.length;
@@ -1487,44 +1476,39 @@ function normalizeVoicingRegister(notes, prevVoicing) {
   return notes;
 }
 
+function mapUpperVoices(upperIvs, rootPc, prevUpper) {
+  if (!upperIvs.length) return [];
+  var refs = null;
+  if (prevUpper && prevUpper.length) {
+    refs = prevUpper.slice().sort(function (a, b) { return a - b; });
+    while (refs.length < upperIvs.length) refs.push(refs[refs.length - 1] + 12);
+    if (refs.length > upperIvs.length) refs = refs.slice(0, upperIvs.length);
+  }
+  var notes = upperIvs.map(function (iv, idx) {
+    var pc = (rootPc + iv) % 12;
+    var note = nearestMidiForPc(pc, refs ? refs[idx] : 64);
+    while (note < 55 && note <= 84) note += 12;
+    return note;
+  });
+  for (var i = 1; i < notes.length; i++) {
+    while (notes[i] <= notes[i - 1]) notes[i] += 12;
+  }
+  return notes;
+}
+
+function spaceUpperVoices(bass, upper) {
+  upper = upper.slice().sort(function (a, b) { return a - b; });
+  for (var ui = 0; ui < upper.length; ui++) {
+    if (ui > 0) {
+      while (upper[ui] <= upper[ui - 1]) upper[ui] += 12;
+    }
+    while (upper[ui] <= bass) upper[ui] += 12;
+  }
+  return upper;
+}
+
 v = function (rootPc, intervals, prevVoicing, bassPc) {
   if (bassPc == null) bassPc = rootPc;
-  var bassIv = ((bassPc - rootPc) % 12 + 12) % 12;
-  var upperIvs = intervals.filter(function (iv, idx, arr) {
-    return iv > 0 && iv < 12 && arr.indexOf(iv) === idx && iv !== bassIv;
-  }).sort(function (a, b) { return a - b; });
-  var extIvs = intervals.filter(function (iv) { return iv >= 12; });
-  var targetPcs = [bassPc];
-  upperIvs.forEach(function (iv) { targetPcs.push((rootPc + iv) % 12); });
-  var used = {};
-  var out = [];
-
-  function takeClosest(pc, fallback, minMidi) {
-    minMidi = minMidi || 0;
-    if (!prevVoicing || !prevVoicing.length) {
-      var solo = nearestMidiForPc(pc, fallback);
-      while (solo < minMidi && solo <= 84) solo += 12;
-      return solo;
-    }
-    var best = null, bestScore = 1e9, bestIdx = -1;
-    for (var i = 0; i < prevVoicing.length; i++) {
-      if (used[i]) continue;
-      var prev = prevVoicing[i];
-      octaveOptions(pc, prev).forEach(function (cand) {
-        var motion = Math.abs(cand - prev);
-        var lowPenalty = cand < minMidi ? (minMidi - cand) * 1.4 : 0;
-        var centerPenalty = cand < 58 ? (58 - cand) * 0.35 : (cand > 80 ? (cand - 80) * 0.25 : 0);
-        var score = motion + lowPenalty + centerPenalty;
-        if (score < bestScore) { bestScore = score; best = cand; bestIdx = i; }
-      });
-    }
-    if (bestIdx >= 0) used[bestIdx] = true;
-    if (best != null) return best;
-    var fb = nearestMidiForPc(pc, fallback);
-    while (fb < minMidi && fb <= 84) fb += 12;
-    return fb;
-  }
-
   var bassRef = 52;
   if (prevVoicing && prevVoicing.length) {
     bassRef = prevVoicing[0];
@@ -1532,25 +1516,30 @@ v = function (rootPc, intervals, prevVoicing, bassPc) {
       if (((prevVoicing[bi] % 12) + 12) % 12 === bassPc) { bassRef = prevVoicing[bi]; break; }
     }
   }
-  out.push(takeClosest(bassPc, bassRef, 40));
+  var bass = nearestMidiForPc(bassPc, bassRef);
+  while (bass < 40 && bass <= 84) bass += 12;
 
-  for (var ti = 1; ti < targetPcs.length; ti++) {
-    out.push(takeClosest(targetPcs[ti], 64, 55));
-  }
+  var bassIv = ((bassPc - rootPc) % 12 + 12) % 12;
+  var ivCopy = intervals.slice();
+  var bassIdx = ivCopy.indexOf(bassIv);
+  if (bassIdx !== -1) ivCopy.splice(bassIdx, 1);
+  var upperIvs = ivCopy.filter(function (iv) { return iv > 0 && iv < 12; }).sort(function (a, b) { return a - b; });
+  var extIvs = intervals.filter(function (iv) { return iv >= 12; });
+
+  var prevUpper = prevVoicing && prevVoicing.length > 1
+    ? prevVoicing.slice(1).sort(function (a, b) { return a - b; })
+    : (prevVoicing && prevVoicing.length === 1 ? prevVoicing : null);
+  var upper = mapUpperVoices(upperIvs, rootPc, prevUpper);
 
   extIvs.forEach(function (iv) {
     var pc = (rootPc + iv) % 12;
-    var note = takeClosest(pc, out[out.length - 1] + 4, 60);
-    while (note <= out[out.length - 1]) note += 12;
-    out.push(note);
+    var note = nearestMidiForPc(pc, (upper.length ? upper[upper.length - 1] : bass) + 4);
+    while (note <= (upper.length ? upper[upper.length - 1] : bass)) note += 12;
+    upper.push(note);
   });
 
-  var upper = out.slice(1).sort(function (a, b) { return a - b; });
-  for (var ui = 0; ui < upper.length; ui++) {
-    if (ui > 0 && upper[ui] <= upper[ui - 1]) upper[ui] = upper[ui - 1] + 1;
-    while (upper[ui] <= out[0]) upper[ui] += 12;
-  }
-  out = normalizeVoicingRegister([out[0]].concat(upper), prevVoicing);
+  upper = spaceUpperVoices(bass, upper);
+  var out = normalizeVoicingRegister([bass].concat(upper), prevVoicing);
   return out.map(function (n) { return Math.min(96, Math.max(28, n)); });
 };
 
