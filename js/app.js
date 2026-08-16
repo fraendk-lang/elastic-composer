@@ -1293,36 +1293,18 @@ de = function () {
 injectSectionModulationControls();
 
 function analyzeProgression(chordList) {
-  if (!chordList.length) return { key: null, romanSeq: [], cadences: [] };
-  var key = p(chordList);
-  var scale = u(key.tonicPc, key.mode);
-  var romans = d[key.mode].romans;
-  var romanSeq = chordList.map(function (chordEntry) {
-    var deg = scale.indexOf(chordEntry.rootPc);
-    var base = deg !== -1 ? romans[deg] : null;
-    var label = base || ("(" + noteLabel(chordEntry.rootPc, J.noteLang) + ")");
-    if (chordEntry.qualityId && o[chordEntry.qualityId] && o[chordEntry.qualityId].display) {
-      label += o[chordEntry.qualityId].display;
-    }
-    return label;
-  });
-  var cadences = [];
-  for (var idx = 1; idx < chordList.length; idx++) {
-    var prevDeg = scale.indexOf(chordList[idx - 1].rootPc);
-    var curDeg = scale.indexOf(chordList[idx].rootPc);
-    if (prevDeg === 4 && curDeg === 0) cadences.push({ pos: idx, type: "Authentische Kadenz (V→I)" });
-    else if (prevDeg === 3 && curDeg === 0) cadences.push({ pos: idx, type: "Plagale Kadenz (IV→I)" });
-    else if (prevDeg === 4 && curDeg === 5) cadences.push({ pos: idx, type: "Trugschluss (V→vi)" });
-    else if (prevDeg === 1 && curDeg === 4) cadences.push({ pos: idx, type: "ii–V Verbindung" });
-    else {
-      var prevQ = chordList[idx - 1].qualityId;
-      var interval = ((chordList[idx - 1].rootPc - chordList[idx].rootPc) % 12 + 12) % 12;
-      if (prevQ && k(prevQ) && curDeg !== -1 && interval === 7) {
-        cadences.push({ pos: idx, type: "Sekundärdominante aufgelöst" });
-      }
-    }
+  if (!window.ElasticHarmony) {
+    if (!chordList.length) return { key: null, romanSeq: [], cadences: [] };
+    return { key: p(chordList), romanSeq: [], cadences: [] };
   }
-  return { key: key, romanSeq: romanSeq, cadences: cadences };
+  return ElasticHarmony.analyzeProgression(chordList, {
+    qualityDisplay: function (chordEntry) {
+      if (!chordEntry.qualityId || !o[chordEntry.qualityId]) return "";
+      var disp = o[chordEntry.qualityId].display;
+      if (disp === "m" && chordEntry.quality && chordEntry.quality.base === "m") return "";
+      return disp;
+    },
+  });
 }
 
 var activeAnalysisPanel = null;
@@ -1432,6 +1414,38 @@ ce = function () {
   ceBeforeAnalysisSync();
   var btn = document.getElementById("progAnalysisBtn");
   if (btn) btn.disabled = J.progression.length === 0;
+};
+
+function syncProgressionRomanLabels() {
+  if (!J.progression.length || !window.ElasticHarmony) return;
+  var key = ElasticHarmony.detectKey(J.progression);
+  var chips = ee.progression.querySelectorAll(".chip");
+  J.progression.forEach(function (chord, idx) {
+    var chip = chips[idx];
+    if (!chip) return;
+    var degEl = chip.querySelector(".deg");
+    if (degEl) {
+      var roman = ElasticHarmony.romanForChord(chord, key);
+      if (chord.qualityId && o[chord.qualityId]) {
+        var disp = o[chord.qualityId].display;
+        if (disp && !(disp === "m" && chord.quality && chord.quality.base === "m")) roman += disp;
+      }
+      degEl.textContent = roman;
+    }
+    var scaleEl = chip.querySelector(".chip-scale");
+    if (scaleEl) {
+      scaleEl.textContent = ElasticHarmony.chordContextLabel(chord, key, {
+        lang: J.lang,
+        noteLabel: function (pc) { return noteLabel(pc, J.noteLang); },
+      });
+    }
+  });
+}
+
+var ceBeforeRomanLabels = ce;
+ce = function () {
+  ceBeforeRomanLabels();
+  syncProgressionRomanLabels();
 };
 var deBeforeAnalysisSync = de;
 de = function () {

@@ -44,4 +44,22 @@ test.describe("Elastic Composer smoke", () => {
     await expect(page.locator("#progression")).toContainText("Cm");
     await expect(page.locator("#bpmInput")).toHaveValue("90");
   });
+
+  test("chromatic progression shows V and VI roman numerals", async ({ page }) => {
+    const hash = encodeURIComponent(JSON.stringify({
+      p: [
+        { r: 0, q: "m", b: 0 },
+        { r: 7, q: "maj", b: 7 },
+        { r: 8, q: "maj", b: 8 },
+        { r: 5, q: "m", b: 5 },
+      ],
+    }));
+    await page.goto("/#share=" + hash);
+    await expect(page.locator("#progression .chip")).toHaveCount(4);
+    await expect(page.locator("#progression .deg").nth(0)).toHaveText("i");
+    await expect(page.locator("#progression .deg").nth(1)).toHaveText("V");
+    await expect(page.locator("#progression .deg").nth(2)).toHaveText("VI");
+    await expect(page.locator("#progression .deg").nth(3)).toHaveText("iv");
+    await expect(page.locator("#progression .chip-scale").nth(2)).toContainText(/diatonisch|diatonic/i);
+  });
 });
