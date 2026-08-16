@@ -1,10 +1,12 @@
 {
   "name": "elastic-composer",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Elastic Composer — chord progression tool with GM soundfont preview",
   "scripts": {
     "start": "npx serve . -p 3333",
+    "test": "node --test test/*.test.js",
+    "ci": "npm test",
     "deploy": "vercel --prod"
   }
 }
