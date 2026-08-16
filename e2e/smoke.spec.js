@@ -62,4 +62,19 @@ test.describe("Elastic Composer smoke", () => {
     await expect(page.locator("#progression .deg").nth(3)).toHaveText("iv");
     await expect(page.locator("#progression .chip-scale").nth(2)).toContainText(/diatonisch|diatonic/i);
   });
+
+  test("groove handoff button builds chord URL", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('button[data-preset="C,Am,F"]').click();
+    const grooveBtn = page.locator("#grooveHandoffBtn");
+    await expect(grooveBtn).toBeVisible();
+    await expect(grooveBtn).toBeEnabled();
+    const href = await page.evaluate(() => {
+      if (!window.ElasticHandoff || !window.ElasticHarmony) return "";
+      const progression = [{ rootPc: 0, qualityId: "maj", bassPc: 0 }];
+      const key = ElasticHarmony.detectKey(progression);
+      return ElasticHandoff.buildGrooveUrl(progression, 100, key);
+    });
+    expect(href).toMatch(/elasticgroove\.app\/\?from=composer&bpm=100#c=/);
+  });
 });

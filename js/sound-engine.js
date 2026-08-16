@@ -18,11 +18,48 @@ let currentPreset = 'grand';
 let currentCtx = null;
 let instrument = null;
 let loadingPromise = null;
+let usingFallback = false;
 const auxInstruments = Object.create(null);
 const auxLoading = Object.create(null);
 
 function specFor(preset) {
   return GM_BY_PRESET[preset] || GM_BY_PRESET.grand;
+}
+
+function fallbackWaveform(preset) {
+  if (preset === 'pad' || preset === 'rhodes') return 'triangle';
+  if (preset === 'harpsichord') return 'square';
+  return 'sawtooth';
+}
+
+function createFallbackInstrument(ctx, preset, role) {
+  const spec = role ? (GM_AUX[role] || GM_AUX.bass) : specFor(preset);
+  const wave = role === 'melody' ? 'sine' : role === 'bass' ? 'triangle' : fallbackWaveform(preset);
+  const cutoff = role === 'bass' ? 420 : role === 'melody' ? 2800 : preset === 'harpsichord' ? 4200 : 2400;
+
+  return {
+    play: function (midiNote, startTime, opts) {
+      opts = opts || {};
+      const dest = opts.destination || ctx.destination;
+      const dur = Math.max(0.08, opts.duration || (role ? 0.35 : spec.duration));
+      const gainVal = Math.max(0.04, opts.gain || 0.5);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = cutoff;
+      osc.type = wave;
+      osc.frequency.value = 440 * Math.pow(2, (midiNote - 69) / 12);
+      gain.gain.setValueAtTime(0.001, startTime);
+      gain.gain.linearRampToValueAtTime(gainVal, startTime + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(dest);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.04);
+    },
+  };
 }
 
 function setStatus(text) {
@@ -67,14 +104,17 @@ export async function ensureInstrument(ctx, preset) {
     format: 'mp3',
   }).then(function (inst) {
     instrument = inst;
+    usingFallback = false;
     loadingPromise = null;
     setStatus('');
     return inst;
   }).catch(function (err) {
     loadingPromise = null;
-    setStatus('Sound-Ladefehler — bitte Seite neu laden');
-    console.error('Soundfont load failed:', err);
-    throw err;
+    usingFallback = true;
+    instrument = createFallbackInstrument(ctx, preset);
+    setStatus('Offline-Synth — Soundfont nicht verfügbar');
+    console.warn('Soundfont load failed, using synth fallback:', err);
+    return instrument;
   });
 
   return loadingPromise;
@@ -101,13 +141,15 @@ export async function ensureAux(ctx, role) {
   }).then(function (inst) {
     auxInstruments[role] = inst;
     delete auxLoading[role];
-    setStatus('');
+    if (!usingFallback) setStatus('');
     return inst;
   }).catch(function (err) {
     delete auxLoading[role];
-    setStatus('Sound-Ladefehler — bitte Seite neu laden');
-    console.error('Aux soundfont load failed:', role, err);
-    throw err;
+    usingFallback = true;
+    auxInstruments[role] = createFallbackInstrument(ctx, currentPreset, role);
+    setStatus('Offline-Synth — Soundfont nicht verfügbar');
+    console.warn('Aux soundfont load failed, using synth fallback:', role, err);
+    return auxInstruments[role];
   });
 
   return auxLoading[role];

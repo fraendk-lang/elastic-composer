@@ -1469,6 +1469,32 @@ applyLanguage();
 
 v = ElasticVoicing.voiceChord;
 
+function injectGrooveHandoffButton() {
+  if (!ee.shareLinkBtn || !ee.shareLinkBtn.parentNode || document.getElementById("grooveHandoffBtn")) return;
+  var btn = document.createElement("button");
+  btn.id = "grooveHandoffBtn";
+  btn.className = "ghost";
+  btn.textContent = "→ Elastic Groove";
+  btn.title = "de" === J.lang
+    ? "Progression in Elastic Groove öffnen (Akkorde + BPM)"
+    : "Open progression in Elastic Groove (chords + BPM)";
+  btn.disabled = !J.progression.length;
+  btn.addEventListener("click", function () {
+    if (!J.progression.length || !window.ElasticHandoff) return;
+    var key = window.ElasticHarmony ? ElasticHarmony.detectKey(J.progression) : null;
+    window.open(ElasticHandoff.buildGrooveUrl(J.progression, J.bpm, key), "_blank", "noopener,noreferrer");
+  });
+  ee.shareLinkBtn.parentNode.insertBefore(btn, ee.shareLinkBtn.nextSibling);
+}
+
+var ceBeforeGrooveBtn = ce;
+ce = function () {
+  ceBeforeGrooveBtn();
+  var grooveBtn = document.getElementById("grooveHandoffBtn");
+  if (grooveBtn) grooveBtn.disabled = !J.progression.length;
+};
+injectGrooveHandoffButton();
+
 function buildSongPrefixBeforeSection(sectionId) {
   var prefix = [];
   for (var si = 0; si < J.song.sections.length; si++) {
