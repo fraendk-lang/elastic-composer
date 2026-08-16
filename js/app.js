@@ -411,10 +411,7 @@ j = function (notes, startTime, velMul) {
   velMul = velMul === undefined ? 1 : velMul;
   var ctx = P();
   var isOfflineCtx = !!(window.OfflineAudioContext && ctx instanceof window.OfflineAudioContext) || !!(window.webkitOfflineAudioContext && ctx instanceof window.webkitOfflineAudioContext);
-  if (!J.humanizeEnabled || isOfflineCtx) {
-    jBeforeHumanize(notes, startTime, velMul);
-    return;
-  }
+  var useHumanize = J.humanizeEnabled && !isOfflineCtx;
   var noteGain = ctx.createGain();
   var comp = ctx.createDynamicsCompressor();
   comp.threshold.value = -20;
@@ -432,11 +429,11 @@ j = function (notes, startTime, velMul) {
   comp.connect(filt);
   filt.connect(S.masterBus);
   var count = notes.length;
-  var amt = J.humanizeAmount || 0;
+  var amt = useHumanize ? (J.humanizeAmount || 0) : 0;
   notes.forEach(function (note, idx) {
     var baseVel = (idx === 0 ? 0.85 : 0.6) / Math.sqrt(count) * velMul;
-    var timeJitter = (Math.random() * 2 - 1) * 0.015 * amt;
-    var velJitter = 1 + (Math.random() * 2 - 1) * 0.18 * amt;
+    var timeJitter = useHumanize ? (Math.random() * 2 - 1) * 0.015 * amt : 0;
+    var velJitter = useHumanize ? 1 + (Math.random() * 2 - 1) * 0.18 * amt : 1;
     var t2 = startTime + 0.012 * idx + timeJitter;
     var v2 = Math.max(0.05, baseVel * velJitter);
     T(ctx, noteGain, note, t2, v2);
