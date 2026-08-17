@@ -1,13 +1,15 @@
 {
   "name": "elastic-composer",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
-  "description": "Elastic Composer — chord progression tool with GM soundfont preview",
+  "description": "Elastic Composer — chord progression tool with MusyngKite soundfont preview",
   "scripts": {
     "start": "npx serve . -p 3333",
+    "fetch:soundfonts": "node scripts/fetch-soundfonts.js",
+    "check:soundfonts": "node scripts/check-soundfonts.js",
     "test": "node --test test/*.test.js",
     "test:e2e": "playwright test",
-    "ci": "npm test && npm run test:e2e",
+    "ci": "npm run check:soundfonts && npm test && npm run test:e2e",
     "deploy": "vercel --prod"
   },
   "devDependencies": {

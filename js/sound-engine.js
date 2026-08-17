@@ -1,29 +1,37 @@
 import Soundfont from 'https://esm.sh/soundfont-player@0.12.0';
 
 const GM_BY_PRESET = {
-  grand: { name: 'acoustic_grand_piano', program: 0, duration: 2.8 },
-  upright: { name: 'bright_acoustic_piano', program: 1, duration: 2.4 },
-  rhodes: { name: 'electric_piano_1', program: 4, duration: 3.0 },
-  harpsichord: { name: 'harpsichord', program: 6, duration: 1.4 },
-  honkytonk: { name: 'honky_tonk_piano', program: 3, duration: 2.0 },
-  pad: { name: 'pad_2_warm', program: 89, duration: 3.8 },
+  grand: { name: 'acoustic_grand_piano', program: 0, duration: 3.4 },
+  upright: { name: 'bright_acoustic_piano', program: 1, duration: 3.0 },
+  rhodes: { name: 'electric_piano_1', program: 4, duration: 3.2 },
+  harpsichord: { name: 'harpsichord', program: 6, duration: 1.6 },
+  honkytonk: { name: 'honkytonk_piano', program: 3, duration: 2.4 },
+  pad: { name: 'pad_2_warm', program: 89, duration: 4.2 },
 };
 
 const GM_AUX = {
-  bass: { name: 'electric_bass_finger', program: 33 },
-  melody: { name: 'flute', program: 73 },
+  bass: { name: 'electric_bass_finger', program: 33, duration: 0.45 },
+  melody: { name: 'flute', program: 73, duration: 2.8 },
 };
 
 let currentPreset = 'grand';
 let currentCtx = null;
 let instrument = null;
+let instrumentSource = null;
 let loadingPromise = null;
 let usingFallback = false;
 const auxInstruments = Object.create(null);
+const auxSources = Object.create(null);
 const auxLoading = Object.create(null);
 
 function specFor(preset) {
   return GM_BY_PRESET[preset] || GM_BY_PRESET.grand;
+}
+
+function getConfig() {
+  return typeof window !== 'undefined' && window.ElasticSoundfontConfig
+    ? window.ElasticSoundfontConfig
+    : null;
 }
 
 function fallbackWaveform(preset) {
@@ -41,7 +49,7 @@ function createFallbackInstrument(ctx, preset, role) {
     play: function (midiNote, startTime, opts) {
       opts = opts || {};
       const dest = opts.destination || ctx.destination;
-      const dur = Math.max(0.08, opts.duration || (role ? 0.35 : spec.duration));
+      const dur = Math.max(0.08, opts.duration || (role ? (spec.duration || 0.35) : spec.duration));
       const gainVal = Math.max(0.04, opts.gain || 0.5);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -67,6 +75,34 @@ function setStatus(text) {
   if (el) el.textContent = text || '';
 }
 
+function statusForSource(source) {
+  if (!source) return '';
+  if (source.indexOf('local') === 0) return '';
+  if (source === 'MusyngKite') return 'MusyngKite (CDN) — volle Qualität nach erstem Laden';
+  if (source === 'FluidR3_GM') return 'FluidR3 Fallback (CDN)';
+  return '';
+}
+
+async function loadSoundfontInstrument(ctx, instrumentName) {
+  const cfg = getConfig();
+  const attempts = cfg
+    ? cfg.instrumentLoadAttempts(instrumentName)
+    : [{ url: instrumentName, label: 'direct' }];
+
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    try {
+      const inst = await Soundfont.instrument(ctx, attempt.url);
+      return { inst: inst, source: attempt.label };
+    } catch (err) {
+      lastErr = err;
+      console.warn('Soundfont load failed (' + attempt.label + '):', instrumentName, err);
+    }
+  }
+  throw lastErr || new Error('All soundfont load attempts failed for ' + instrumentName);
+}
+
 export function gmProgramForPreset(preset) {
   return specFor(preset).program;
 }
@@ -75,11 +111,17 @@ export function gmProgramForAux(role) {
   return (GM_AUX[role] || GM_AUX.bass).program;
 }
 
+export function getSoundSource() {
+  return usingFallback ? 'synth-fallback' : (instrumentSource || 'unknown');
+}
+
 export function invalidateInstrument() {
   instrument = null;
+  instrumentSource = null;
   loadingPromise = null;
   currentCtx = null;
   Object.keys(auxInstruments).forEach(function (k) { delete auxInstruments[k]; });
+  Object.keys(auxSources).forEach(function (k) { delete auxSources[k]; });
   Object.keys(auxLoading).forEach(function (k) { delete auxLoading[k]; });
 }
 
@@ -97,20 +139,19 @@ export async function ensureInstrument(ctx, preset) {
 
   currentPreset = preset;
   currentCtx = ctx;
-  setStatus('GM-Sound wird geladen …');
+  setStatus('MusyngKite wird geladen …');
 
-  loadingPromise = Soundfont.instrument(ctx, spec.name, {
-    soundfont: 'FluidR3_GM',
-    format: 'mp3',
-  }).then(function (inst) {
-    instrument = inst;
+  loadingPromise = loadSoundfontInstrument(ctx, spec.name).then(function (result) {
+    instrument = result.inst;
+    instrumentSource = result.source;
     usingFallback = false;
     loadingPromise = null;
-    setStatus('');
-    return inst;
+    setStatus(statusForSource(result.source));
+    return instrument;
   }).catch(function (err) {
     loadingPromise = null;
     usingFallback = true;
+    instrumentSource = 'synth-fallback';
     instrument = createFallbackInstrument(ctx, preset);
     setStatus('Offline-Synth — Soundfont nicht verfügbar');
     console.warn('Soundfont load failed, using synth fallback:', err);
@@ -133,19 +174,18 @@ export async function ensureAux(ctx, role) {
   }
 
   currentCtx = ctx;
-  setStatus('GM-' + role + ' wird geladen …');
+  setStatus('MusyngKite ' + role + ' wird geladen …');
 
-  auxLoading[role] = Soundfont.instrument(ctx, spec.name, {
-    soundfont: 'FluidR3_GM',
-    format: 'mp3',
-  }).then(function (inst) {
-    auxInstruments[role] = inst;
+  auxLoading[role] = loadSoundfontInstrument(ctx, spec.name).then(function (result) {
+    auxInstruments[role] = result.inst;
+    auxSources[role] = result.source;
     delete auxLoading[role];
-    if (!usingFallback) setStatus('');
-    return inst;
+    if (!usingFallback) setStatus(statusForSource(result.source));
+    return result.inst;
   }).catch(function (err) {
     delete auxLoading[role];
     usingFallback = true;
+    auxSources[role] = 'synth-fallback';
     auxInstruments[role] = createFallbackInstrument(ctx, currentPreset, role);
     setStatus('Offline-Synth — Soundfont nicht verfügbar');
     console.warn('Aux soundfont load failed, using synth fallback:', role, err);
@@ -211,6 +251,7 @@ export async function onPresetChange(ctx, preset) {
 window.ElasticSound = {
   gmProgramForPreset,
   gmProgramForAux,
+  getSoundSource,
   ensureInstrument,
   ensureAux,
   ensurePlayback,
