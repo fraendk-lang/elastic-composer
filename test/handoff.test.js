@@ -8,6 +8,7 @@ const {
   buildGrooveUrl,
   buildPhraseUrl,
   parseGrooveHash,
+  parsePhraseHash,
 } = require("../js/handoff.js");
 
 test("serializeChord omits default beats", () => {
@@ -61,4 +62,16 @@ test("buildPhraseUrl targets elastic phrase app", () => {
     { tonicPc: 0, mode: "minor" }
   );
   assert.match(url, /^https:\/\/elastic-phrase\.vercel\.app\/\?from=composer&bpm=100#c=/);
+});
+
+test("parsePhraseHash reads elastic context", () => {
+  const ctx = {
+    v: 1,
+    app: "elastic-phrase",
+    bpm: 100,
+    phrase: [{ m: 60, s: 0, d: 1, v: 90 }],
+  };
+  const parsed = parsePhraseHash("#p=" + encodeURIComponent(JSON.stringify(ctx)));
+  assert.equal(parsed.bpm, 100);
+  assert.equal(parsed.phrase.length, 1);
 });

@@ -1571,4 +1571,124 @@ function playChordsVoiced(chordList, bpm, voicingPrefix) {
   };
 })();
 
+J.importedPhraseNotes = null;
+J.phraseImportActive = false;
+
+function compactEntryToChord(entry) {
+  var q = entry.q || "maj";
+  var alias = { "7": "dom7", "9": "dom9", "13": "dom13" };
+  if (alias[q]) q = alias[q];
+  if (!o[q]) q = "maj";
+  var root = ((entry.r % 12) + 12) % 12;
+  var bass = ((entry.b % 12) + 12) % 12;
+  return {
+    rootPc: root,
+    qualityId: q,
+    quality: o[q],
+    bassPc: bass,
+    beats: entry.t || 4,
+    label: i(root, q, bass),
+  };
+}
+
+function deserializeImportedPhraseNotes(phraseArr) {
+  return (phraseArr || []).map(function (n) {
+    return {
+      midi: n.m,
+      startBeat: n.s,
+      durationBeats: n.d,
+      velocity: n.v || 90,
+    };
+  });
+}
+
+function scheduleImportedPhrasePlayback(notes, bpm) {
+  var ctx = P();
+  var spb = 60 / (bpm || 100);
+  notes.forEach(function (n) {
+    var start = ctx.currentTime + 0.02 + n.startBeat * spb;
+    var dur = Math.max(0.08, n.durationBeats * spb * 0.92);
+    playMelodySynthNote(ctx, S.masterBus, n.midi, start, dur, (n.velocity || 90) / 127 * 0.65);
+  });
+}
+
+function buildImportedPhraseMidiTrack(notes, ticksPerBeat) {
+  ticksPerBeat = ticksPerBeat || 480;
+  var events = [];
+  notes.forEach(function (n) {
+    var onTick = Math.round(n.startBeat * ticksPerBeat);
+    var offTick = Math.round((n.startBeat + n.durationBeats) * ticksPerBeat);
+    events.push({ tick: onTick, kind: "noteon", note: n.midi, velocity: n.velocity || 90 });
+    events.push({ tick: offTick, kind: "noteoff", note: n.midi });
+  });
+  return buildMidiTrackFromEvents(
+    events,
+    "Elastic Phrase",
+    2,
+    window.ElasticSound ? window.ElasticSound.gmProgramForAux("melody") : 73
+  );
+}
+
+var GBeforeImportedPhrase = GBeforeMelody;
+GBeforeMelody = function (chordList, bpm, voicingPrefix) {
+  GBeforeImportedPhrase(chordList, bpm, voicingPrefix);
+  if (J.phraseImportActive && J.importedPhraseNotes && J.importedPhraseNotes.length) {
+    scheduleImportedPhrasePlayback(J.importedPhraseNotes, bpm);
+    return;
+  }
+};
+
+var UBeforeImportedPhrase = U;
+U = function (e, t, n, o, a, i, r) {
+  var bytes = UBeforeImportedPhrase(e, t, n, o, a, i, r);
+  if (J.phraseImportActive && J.importedPhraseNotes && J.importedPhraseNotes.length) {
+    bytes = appendMidiTrack(bytes, buildImportedPhraseMidiTrack(J.importedPhraseNotes, t || 480));
+  }
+  return bytes;
+};
+
+function showPhraseImportBanner(noteCount) {
+  var panel = document.getElementById("presetsPanel");
+  if (!panel || document.getElementById("phraseImportBanner")) return;
+  var banner = document.createElement("div");
+  banner.id = "phraseImportBanner";
+  banner.className = "mode-hint";
+  banner.style.marginTop = "12px";
+  banner.style.border = "1px solid rgba(0,255,136,.35)";
+  banner.style.background = "rgba(0,255,136,.08)";
+  banner.style.borderRadius = "10px";
+  banner.style.padding = "10px 12px";
+  banner.textContent =
+    "Elastic Phrase Import: " + noteCount + " Noten — wird bei Abspielen und MIDI-Export mit ausgegeben.";
+  panel.insertAdjacentElement("afterend", banner);
+}
+
+function applyPhraseImport(ctx) {
+  if (!ctx || !ctx.phrase || !ctx.phrase.length) return;
+  J.importedPhraseNotes = deserializeImportedPhraseNotes(ctx.phrase);
+  J.phraseImportActive = true;
+  if (ctx.bpm) {
+    J.bpm = Math.min(240, Math.max(40, Math.round(ctx.bpm)));
+    if (ee.bpmInput) ee.bpmInput.value = String(J.bpm);
+  }
+  if (ctx.chords && ctx.chords.length) {
+    J.progression = ctx.chords.map(compactEntryToChord);
+    ce();
+  }
+  J.melodyEnabled = false;
+  if (typeof melodyToggleBtn !== "undefined" && melodyToggleBtn) {
+    melodyToggleBtn.textContent = "🎼 Phrase-Melodie: An";
+    melodyToggleBtn.classList.add("active");
+  }
+  showPhraseImportBanner(J.importedPhraseNotes.length);
+}
+
+function tryImportPhraseFromUrl() {
+  if (!window.ElasticHandoff || !ElasticHandoff.importFromPhraseLocation) return;
+  var ctx = ElasticHandoff.importFromPhraseLocation(window.location);
+  if (ctx) applyPhraseImport(ctx);
+}
+
+tryImportPhraseFromUrl();
+
 }();

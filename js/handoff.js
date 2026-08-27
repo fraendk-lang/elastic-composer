@@ -53,6 +53,30 @@
     }
   }
 
+  function parsePhraseHash(hash) {
+    if (!hash || typeof hash !== "string") return null;
+    var raw = hash.startsWith("#") ? hash.slice(1) : hash;
+    if (!raw.startsWith("p=")) return null;
+    try {
+      var data = JSON.parse(decodeURIComponent(raw.slice(2)));
+      if (!data || !Array.isArray(data.phrase) || !data.phrase.length) return null;
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function importFromPhraseLocation(loc) {
+    loc = loc || (typeof window !== "undefined" ? window.location : null);
+    if (!loc) return null;
+    var params = new URLSearchParams(loc.search || "");
+    if (params.get("from") !== "phrase") return null;
+    var data = parsePhraseHash(loc.hash || "");
+    if (!data) return null;
+    if (params.get("bpm")) data.bpm = Number(params.get("bpm")) || data.bpm;
+    return data;
+  }
+
   var api = {
     GROOVE_APP_URL: GROOVE_APP_URL,
     PHRASE_APP_URL: PHRASE_APP_URL,
@@ -61,6 +85,8 @@
     buildGrooveUrl: buildGrooveUrl,
     buildPhraseUrl: buildPhraseUrl,
     parseGrooveHash: parseGrooveHash,
+    parsePhraseHash: parsePhraseHash,
+    importFromPhraseLocation: importFromPhraseLocation,
   };
 
   global.ElasticHandoff = api;
