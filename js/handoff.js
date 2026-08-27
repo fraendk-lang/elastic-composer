@@ -2,6 +2,7 @@
   "use strict";
 
   var GROOVE_APP_URL = "https://elasticgroove.app";
+  var PHRASE_APP_URL = "https://elastic-phrase.vercel.app";
 
   function serializeChord(chord) {
     var entry = { r: chord.rootPc, q: chord.qualityId, b: chord.bassPc };
@@ -30,6 +31,15 @@
     return url;
   }
 
+  function buildPhraseUrl(progression, bpm, key) {
+    var payload = buildGroovePayload(progression, bpm, key);
+    if (!payload.p.length) return PHRASE_APP_URL;
+    var url = PHRASE_APP_URL.replace(/\/$/, "") + "/?from=composer";
+    url += "&bpm=" + payload.b;
+    url += "#c=" + encodeURIComponent(JSON.stringify(payload));
+    return url;
+  }
+
   function parseGrooveHash(hash) {
     if (!hash || typeof hash !== "string") return null;
     var raw = hash.startsWith("#") ? hash.slice(1) : hash;
@@ -45,9 +55,11 @@
 
   var api = {
     GROOVE_APP_URL: GROOVE_APP_URL,
+    PHRASE_APP_URL: PHRASE_APP_URL,
     serializeChord: serializeChord,
     buildGroovePayload: buildGroovePayload,
     buildGrooveUrl: buildGrooveUrl,
+    buildPhraseUrl: buildPhraseUrl,
     parseGrooveHash: parseGrooveHash,
   };
 

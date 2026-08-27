@@ -1492,8 +1492,34 @@ ce = function () {
   ceBeforeGrooveBtn();
   var grooveBtn = document.getElementById("grooveHandoffBtn");
   if (grooveBtn) grooveBtn.disabled = !J.progression.length;
+  var phraseBtn = document.getElementById("phraseHandoffBtn");
+  if (phraseBtn) phraseBtn.disabled = !J.progression.length;
 };
 injectGrooveHandoffButton();
+
+function injectPhraseHandoffButton() {
+  if (!ee.shareLinkBtn || !ee.shareLinkBtn.parentNode || document.getElementById("phraseHandoffBtn")) return;
+  var btn = document.createElement("button");
+  btn.id = "phraseHandoffBtn";
+  btn.className = "ghost";
+  btn.textContent = "→ Elastic Phrase";
+  btn.title = "de" === J.lang
+    ? "Progression in Elastic Phrase öffnen (Melodie über Akkorden)"
+    : "Open progression in Elastic Phrase (melody over chords)";
+  btn.disabled = !J.progression.length;
+  btn.addEventListener("click", function () {
+    if (!J.progression.length || !window.ElasticHandoff) return;
+    var key = window.ElasticHarmony ? ElasticHarmony.detectKey(J.progression) : null;
+    window.open(ElasticHandoff.buildPhraseUrl(J.progression, J.bpm, key), "_blank", "noopener,noreferrer");
+  });
+  var grooveBtn = document.getElementById("grooveHandoffBtn");
+  if (grooveBtn && grooveBtn.parentNode) {
+    grooveBtn.parentNode.insertBefore(btn, grooveBtn.nextSibling);
+  } else {
+    ee.shareLinkBtn.parentNode.insertBefore(btn, ee.shareLinkBtn.nextSibling);
+  }
+}
+injectPhraseHandoffButton();
 
 function buildSongPrefixBeforeSection(sectionId) {
   var prefix = [];

@@ -6,6 +6,7 @@ const {
   serializeChord,
   buildGroovePayload,
   buildGrooveUrl,
+  buildPhraseUrl,
   parseGrooveHash,
 } = require("../js/handoff.js");
 
@@ -51,4 +52,13 @@ test("buildGrooveUrl encodes hash and query", () => {
 test("parseGrooveHash rejects invalid payloads", () => {
   assert.equal(parseGrooveHash("#c=not-json"), null);
   assert.equal(parseGrooveHash("#c=" + encodeURIComponent(JSON.stringify({ b: 100 }))), null);
+});
+
+test("buildPhraseUrl targets elastic phrase app", () => {
+  const url = buildPhraseUrl(
+    [{ rootPc: 0, qualityId: "m", bassPc: 0 }],
+    100,
+    { tonicPc: 0, mode: "minor" }
+  );
+  assert.match(url, /^https:\/\/elastic-phrase\.vercel\.app\/\?from=composer&bpm=100#c=/);
 });
